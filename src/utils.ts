@@ -261,6 +261,7 @@ export function cloneObject(original: any, stack?: any[]) {
         return original;
     }
 
+    if (typeof stack === 'undefined') { stack = [original]; }
     const cloneValue = (val: any) => {
         if (stack.indexOf(val) >= 0) {
             throw new ReferenceError('object contains a circular reference');
@@ -279,7 +280,6 @@ export function cloneObject(original: any, stack?: any[]) {
             return val; // Anything other can just be copied
         }
     };
-    if (typeof stack === 'undefined') { stack = [original]; }
     const clone: PartialArray | any[] | Record<string, any> = original instanceof Array ? [] : original instanceof PartialArray ? new PartialArray() : {};
     Object.keys(original).forEach(key => {
         const val = original[key];
@@ -361,7 +361,7 @@ export function compareValues (oldVal: any, newVal: any, sortedResults = false):
         const isArray = oldVal instanceof Array;
         const getKeys = (obj: any) => {
             let keys: ObjectProperty[] = Object.keys(obj).filter(key => !voids.includes(obj[key]));
-            if (isArray) { keys = keys.map((v: string) => parseInt(v)); }
+            if (isArray) { keys = keys.map((v) => parseInt(v as string)); }
             return keys;
         };
         const oldKeys = getKeys(oldVal);
@@ -430,5 +430,5 @@ export function getGlobalObject(): any {
     if (typeof global !== 'undefined') { return global; }
     if (typeof window !== 'undefined') { return window; }
     if (typeof self !== 'undefined') { return self; }
-    return (function () { return this; }()) ?? Function('return this')();
+    return (function (this: any) { return this; }()) ?? Function('return this')();
 }

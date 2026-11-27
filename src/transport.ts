@@ -309,7 +309,7 @@ export const deserialize2 = (data: V2SerializedValue): any => {
         else if (dataType === 'array') {
             // partial ("sparse") array, deserialize children into a copy
             const arr = data as V2SerializedPartialArray;
-            const copy = {} as V2SerializedPartialArray;
+            const copy = {} as Record<string, any>;
             for (const index in arr) {
                 copy[index] = deserialize2(arr[index]);
             }

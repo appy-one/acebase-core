@@ -335,6 +335,9 @@ export const deserialize2 = (data: V2SerializedValue): any => {
             if (typeof val === 'string') {
                 // serialized as '/(pattern)/flags'
                 const match = /^\/(.*)\/([a-z]+)$/.exec(val);
+                if (!match) {
+                    throw new Error(`Unable to deserialize regexp with invalid pattern "${val}"`);
+                }
                 return new RegExp(match[1], match[2]);
             }
             // serialized as object with pattern & flags properties

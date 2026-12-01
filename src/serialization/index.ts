@@ -1,5 +1,6 @@
 export * from './v1';
 export * from './v2';
+export type { SerializeAsyncOptions } from './runner';
 
 /*
     There are now 2 different serialization methods for transporting values.

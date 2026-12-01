@@ -1,6 +1,7 @@
 import { PathReference } from '../path-reference';
 import { ascii85 } from '../ascii85';
 import { PartialArray } from '../partial-array';
+import { DEFAULT_BATCH_SIZE, runAsync, runSync, SerializeAsyncOptions } from './runner';
 
 export type V2SerializedPrimitive = string|number|boolean;
 export type V2SerializedDate = { '.type': 'date'; '.val': string }
@@ -12,47 +13,6 @@ export type V2SerializedBigInt = { '.type': 'bigint'; '.val': string };
 export type V2SerializedObject = { [key: string]: V2SerializedValue };
 export type V2SerializedArray = V2SerializedValue[];
 export type V2SerializedValue = V2SerializedPrimitive|V2SerializedDate|V2SerializedBinary|V2SerializedReference|V2SerializedRegExp|V2SerializedPartialArray|V2SerializedBigInt|V2SerializedObject|V2SerializedArray;
-
-/**
- * Options for the async (de)serialization functions
- */
-export interface V2AsyncOptions {
-    /**
-     * Amount of values to process before yielding to the event loop. Default is `1000`
-     */
-    batchSize?: number;
-}
-
-const DEFAULT_BATCH_SIZE = 1000;
-
-/**
- * Yields control back to the event loop, allowing pending I/O and timers to run.
- * Uses `setImmediate` when available (Node.js), falls back to `setTimeout`
- */
-const yieldToEventLoop = () => new Promise<void>(resolve => {
-    typeof setImmediate === 'function' ? setImmediate(resolve) : setTimeout(resolve, 0);
-});
-
-/**
- * Runs a (de)serialization generator to completion synchronously, ignoring any yields
- */
-const runSync = <T>(generator: Generator<void, T>): T => {
-    let result = generator.next();
-    while (!result.done) { result = generator.next(); }
-    return result.value;
-};
-
-/**
- * Runs a (de)serialization generator to completion, yielding to the event loop each time the generator yields
- */
-const runAsync = async <T>(generator: Generator<void, T>): Promise<T> => {
-    let result = generator.next();
-    while (!result.done) {
-        await yieldToEventLoop();
-        result = generator.next();
-    }
-    return result.value;
-};
 
 /**
  * Pending work item: `val` must be processed and its result stored in `target[key]`
@@ -286,7 +246,7 @@ export const serialize2 = (obj: any): V2SerializedValue => {
  * @param options
  * @returns
  */
-export const serialize2Async = (obj: any, options?: V2AsyncOptions): Promise<V2SerializedValue> => {
+export const serialize2Async = (obj: any, options?: SerializeAsyncOptions): Promise<V2SerializedValue> => {
     return runAsync(serializeIterator(obj, options?.batchSize ?? DEFAULT_BATCH_SIZE));
 };
 
@@ -306,6 +266,6 @@ export const deserialize2 = (data: V2SerializedValue): any => {
  * @param options
  * @returns
  */
-export const deserialize2Async = (data: V2SerializedValue, options?: V2AsyncOptions): Promise<any> => {
+export const deserialize2Async = (data: V2SerializedValue, options?: SerializeAsyncOptions): Promise<any> => {
     return runAsync(deserializeIterator(data, options?.batchSize ?? DEFAULT_BATCH_SIZE));
 };

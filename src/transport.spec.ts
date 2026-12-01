@@ -1,4 +1,4 @@
-import { serialize, deserialize, serialize2, deserialize2, detectSerializeVersion } from './transport';
+import { serialize, deserialize, serializeAsync, deserializeAsync, serialize2, deserialize2, serialize2Async, deserialize2Async, detectSerializeVersion } from './transport';
 import { PartialArray } from './partial-array';
 import { encodeString } from './utils';
 import { PathReference } from './path-reference';
@@ -258,5 +258,136 @@ describe('Transport (de)serializing', () => {
         expect(check2).toEqual(val);
         const ver2 = detectSerializeVersion(ser2);
         expect(ver2).toBe(2);
+    });
+    describe('async v2', () => {
+        const createValue = () => ({
+            text: 'Some text',
+            nr: 42,
+            bool: true,
+            nothing: null as any,
+            date: new Date(),
+            big: BigInt(1e20),
+            binary: encodeString('binary data').buffer,
+            ref: new PathReference('some/path'),
+            regexp: /^abc$/gi,
+            arr: [1, 'two', new Date(), { nested: [BigInt(3), [new Date()]] }],
+            partial: new PartialArray({ 5: 'text', 12: new Date(), 26: { date: new Date() } }),
+            deep: { a: { b: { c: { d: { e: new Date() } } } } },
+        });
+
+        it('produces the same results as sync versions', async () => {
+            for (const batchSize of [1, 2, 3, 7, 1000]) {
+                const val = createValue();
+                const ser = serialize2(val);
+                const serAsync = await serialize2Async(val, { batchSize });
+                expect(serAsync as any).toEqual(ser);
+                expect(JSON.stringify(serAsync)).toEqual(JSON.stringify(ser)); // same property order
+                const deser = deserialize2(ser);
+                const deserAsync = await deserialize2Async(ser, { batchSize });
+                expect(deserAsync).toEqual(deser);
+                expect(deserAsync).toEqual(val);
+            }
+            // Top level values
+            for (const val of ['text', 1, null, true, new Date(), BigInt(5), [], {}, { val: 'v1 lookalike' }]) {
+                const ser = serialize2(val);
+                expect(await serialize2Async(val, { batchSize: 1 }) as any).toEqual(ser);
+                expect(await deserialize2Async(ser, { batchSize: 1 })).toEqual(deserialize2(ser));
+            }
+        });
+
+        it('rejects on invalid data', async () => {
+            await expectAsync(deserialize2Async({ a: { '.type': 'unknown', '.val': 'x' } } as any)).toBeRejectedWithError(/Unknown data type/);
+        });
+
+        it('yields to the event loop', async () => {
+            const val = { items: new Array(10000).fill(0).map((_, i) => ({ i, date: new Date() })) };
+            let ticks = 0;
+            const interval = setInterval(() => ticks++, 0);
+            const ser = await serialize2Async(val, { batchSize: 100 });
+            const serTicks = ticks;
+            await deserialize2Async(ser, { batchSize: 100 });
+            clearInterval(interval);
+            expect(serTicks).toBeGreaterThan(0);
+            expect(ticks).toBeGreaterThan(serTicks);
+            expect(ser as any).toEqual(serialize2(val));
+        });
+    });
+
+    describe('async v1', () => {
+        const createValue = () => ({
+            text: 'Some text',
+            nr: 42,
+            nothing: null as any,
+            fn: () => 'skipped',
+            date: new Date(),
+            big: BigInt(1e20),
+            binary: encodeString('binary data').buffer,
+            typed: new Uint8Array([1, 2, 3]),
+            ref: new PathReference('some/path'),
+            regexp: /^abc$/gi,
+            arr: [1, 'two', new Date(), { nested: [BigInt(3), [new Date()]] }],
+            partial: new PartialArray({ 5: 'text', 12: new Date(), 26: { date: new Date() } }),
+            deep: { a: { b: { c: { d: { e: new Date() } } } } },
+        });
+        // deserialize works in place, so create a copy for each call
+        const copy = (ser: any) => JSON.parse(JSON.stringify(ser));
+
+        it('produces the same results as sync versions', async () => {
+            for (const batchSize of [1, 2, 3, 7, 1000]) {
+                const val = createValue();
+                const ser = serialize(val);
+                const serAsync = await serializeAsync(val, { batchSize });
+                expect(serAsync).toEqual(ser);
+                expect(JSON.stringify(serAsync)).toEqual(JSON.stringify(ser)); // same property & mapping order
+                const deserAsync = await deserializeAsync(copy(ser), { batchSize });
+                expect(deserAsync).toEqual(deserialize(copy(ser)));
+            }
+            // Top level values
+            for (const val of ['text', 1, null, true, new Date(), BigInt(5), /re/g, [], {}]) {
+                const ser = serialize(val);
+                expect(await serializeAsync(val, { batchSize: 1 })).toEqual(ser);
+                expect(await deserializeAsync(copy(ser), { batchSize: 1 })).toEqual(deserialize(copy(ser)));
+            }
+        });
+
+        it('skips functions and serializes typed arrays as binary', async () => {
+            const ser = await serializeAsync({ fn: () => 1, typed: new Uint8Array([1, 2, 3]) });
+            expect(ser.val).toEqual({ typed: jasmine.any(String) });
+            expect(ser.map).toEqual({ typed: 'binary' });
+            const check = deserialize(ser);
+            expect(new Uint8Array(check.typed)).toEqual(new Uint8Array([1, 2, 3]));
+        });
+
+        it('does not alter the original object', async () => {
+            const val = createValue();
+            const date = val.date;
+            await serializeAsync(val, { batchSize: 1 });
+            expect(val.date).toBe(date);
+            expect(val.arr[2]).toEqual(jasmine.any(Date));
+        });
+
+        it('rejects on circular references', async () => {
+            const val: any = { a: { b: {} } };
+            val.a.b.c = val.a;
+            expect(() => serialize(val)).toThrowError(ReferenceError);
+            await expectAsync(serializeAsync(val)).toBeRejectedWithError(ReferenceError);
+            // Same object referenced twice (not circular) is fine
+            const shared = { date: new Date() };
+            const ser = await serializeAsync({ a: shared, b: shared });
+            expect(ser.map).toEqual({ 'a/date': 'date', 'b/date': 'date' });
+        });
+
+        it('yields to the event loop', async () => {
+            const val = { items: new Array(10000).fill(0).map((_, i) => ({ i, date: new Date() })) };
+            let ticks = 0;
+            const interval = setInterval(() => ticks++, 0);
+            const ser = await serializeAsync(val, { batchSize: 100 });
+            const serTicks = ticks;
+            await deserializeAsync(copy(ser), { batchSize: 100 });
+            clearInterval(interval);
+            expect(serTicks).toBeGreaterThan(0);
+            expect(ticks).toBeGreaterThan(serTicks);
+            expect(ser).toEqual(serialize(val));
+        });
     });
 });

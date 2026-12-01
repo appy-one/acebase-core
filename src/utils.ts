@@ -180,7 +180,7 @@ export function decodeString(buffer: TypedArrayLike | TypedArray | number[]): st
             const typedArray = buffer as TypedArray;
             buffer = new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
         }
-        if (buffer instanceof Buffer || buffer instanceof Array || buffer instanceof Uint8Array) {
+        if (buffer instanceof Array || buffer instanceof Uint8Array) {
             let str = '';
             for (let i = 0; i < buffer.length; i++) {
                 let code = buffer[i];
@@ -239,33 +239,51 @@ export function concatTypedArrays<T extends TypedArray>(a: T, b: TypedArray) {
     return c;
 }
 
-export function cloneObject(original: any, stack?: any[]) {
-    if (original?.constructor?.name === 'DataSnapshot') {
-        throw new TypeError(`Object to clone is a DataSnapshot (path "${(original as DataSnapshot).ref.path}")`);
+/**
+ * Throws a `TypeError` if given value is a `DataSnapshot`, which must not be cloned or serialized
+ */
+export function assertNotDataSnapshot(obj: any) {
+    if (obj?.constructor?.name === 'DataSnapshot') {
+        throw new TypeError(`Object to clone is a DataSnapshot (path "${(obj as DataSnapshot).ref.path}")`);
     }
+}
 
-    const checkAndFixTypedArray = (obj: any) => {
-        if (obj !== null && typeof obj === 'object'
-            && typeof obj.constructor === 'function' && typeof obj.constructor.name === 'string'
-            && ['Buffer','Uint8Array','Int8Array','Uint16Array','Int16Array','Uint32Array','Int32Array','BigUint64Array','BigInt64Array'].includes(obj.constructor.name))
-        {
-            // FIX for typed array being converted to objects with numeric properties:
-            // Convert Buffer or TypedArray to ArrayBuffer
-            obj = obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength);
-        }
-        return obj;
-    };
-    original = checkAndFixTypedArray(original);
+/**
+ * FIX for typed array being converted to objects with numeric properties:
+ * Converts a `Buffer` or `TypedArray` to an `ArrayBuffer`. Other values are returned as-is
+ */
+export function getArrayBufferFromTypedArray(obj: any) {
+    return obj.buffer.slice(obj.byteOffset, obj.byteOffset + obj.byteLength);
+}
+
+export function hasArrayBuffer(obj: any) {
+    if (obj !== null && typeof obj === 'object'
+        && typeof obj.constructor === 'function' && typeof obj.constructor.name === 'string'
+        && ['Buffer','Uint8Array','Int8Array','Uint16Array','Int16Array','Uint32Array','Int32Array','BigUint64Array','BigInt64Array'].includes(obj.constructor.name)
+    ) {
+        return true;
+    }
+    return false;
+}
+
+export function cloneObject(original: any, stack?: any[]) {
+    assertNotDataSnapshot(original);
+    if (hasArrayBuffer(original)) {
+        original = getArrayBufferFromTypedArray(original);
+    }
 
     if (typeof original !== 'object' || original === null || original instanceof Date || original instanceof ArrayBuffer || original instanceof PathReference || original instanceof RegExp) {
         return original;
     }
 
+    if (typeof stack === 'undefined') { stack = [original]; }
     const cloneValue = (val: any) => {
         if (stack.indexOf(val) >= 0) {
             throw new ReferenceError('object contains a circular reference');
         }
-        val = checkAndFixTypedArray(val);
+        if (hasArrayBuffer(val)) {
+            val = getArrayBufferFromTypedArray(val);
+        }
         if (val === null || val instanceof Date || val instanceof ArrayBuffer || val instanceof PathReference || val instanceof RegExp) { // || val instanceof ID
             return val;
         }
@@ -279,7 +297,6 @@ export function cloneObject(original: any, stack?: any[]) {
             return val; // Anything other can just be copied
         }
     };
-    if (typeof stack === 'undefined') { stack = [original]; }
     const clone: PartialArray | any[] | Record<string, any> = original instanceof Array ? [] : original instanceof PartialArray ? new PartialArray() : {};
     Object.keys(original).forEach(key => {
         const val = original[key];
@@ -361,7 +378,7 @@ export function compareValues (oldVal: any, newVal: any, sortedResults = false):
         const isArray = oldVal instanceof Array;
         const getKeys = (obj: any) => {
             let keys: ObjectProperty[] = Object.keys(obj).filter(key => !voids.includes(obj[key]));
-            if (isArray) { keys = keys.map((v: string) => parseInt(v)); }
+            if (isArray) { keys = keys.map((v) => parseInt(v as string)); }
             return keys;
         };
         const oldKeys = getKeys(oldVal);
@@ -430,5 +447,5 @@ export function getGlobalObject(): any {
     if (typeof global !== 'undefined') { return global; }
     if (typeof window !== 'undefined') { return window; }
     if (typeof self !== 'undefined') { return self; }
-    return (function () { return this; }()) ?? Function('return this')();
+    return (function (this: any) { return this; }()) ?? Function('return this')();
 }

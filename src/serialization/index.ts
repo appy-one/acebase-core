@@ -47,9 +47,8 @@ export const detectSerializeVersion = (data: any) => {
     if ('map' in data && 'val' in data) {
         return 1;
     }
-    else if ('val' in data) {
+    else if ('val' in data && Object.keys(data).length === 1) {
         // If it's v1, 'val' will be the only key in the object because serialize2 adds ".version": 2 to the object to prevent confusion.
-        if (Object.keys(data).length > 1) { return 2; }
         return 1;
     }
     return 2;
